@@ -1,9 +1,13 @@
 [Unit]
-Description=Google CAdvisor
+Description=Google cAdvisor - container resource usage and performance analysis daemon
+After=network-online.target
+Wants=network-online.target
 
 [Service]
-#User=root
-ExecStart={{cadvisor_install_dir}}/cadvisor --port {{ cadvisor_port | default(9280) }}
+# cAdvisor reads the host cgroup hierarchy and container runtime info, so it
+# runs as root (legacy behavior — do not drop to an unprivileged user).
+ExecStart={{ cadvisor_install_dir }}/cadvisor --port {{ cadvisor_port }}
+Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target

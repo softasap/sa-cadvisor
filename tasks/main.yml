@@ -1,4 +1,16 @@
 ---
 # tasks file for sa-cadvisor
 
-  - include: tasks_cadvisor.yml
+- name: CAdvisor | create install dir
+  ansible.builtin.file:
+    path: "{{ cadvisor_install_dir }}"
+    state: directory
+    mode: "u=rwx,g=rx,o=rx"
+  become: true
+  tags:
+    - cadvisor
+
+- name: CAdvisor | apply cadvisor tasks
+  ansible.builtin.include_tasks: tasks_cadvisor.yml
+  tags:
+    - cadvisor

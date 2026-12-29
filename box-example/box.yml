@@ -1,31 +1,32 @@
 ---
-- hosts: www
-  gather_facts: False
+- name: Example cAdvisor monitoring node
+  hosts: www
+  become: true
+
+  vars:
+    root_dir: ..
 
   pre_tasks:
-    - debug: msg="Pre tasks section"
-
-    - name: ANSIBLE PYTHON | install python 2
-      raw: test -e /usr/bin/python || (type apt > /dev/null && apt -qqy update && apt install -qy python-minimal)
-      become: yes
-
-    - name:  UNPRIVILEGED USERS | Get acl dependency (ansible unprivileged user operations magic)
-      package: name="acl"
-      become: yes
-
-    - name: gather facts
-      setup:
+    - name: Display pre tasks section
+      ansible.builtin.debug:
+        msg: "Pre tasks section"
 
   roles:
-     - {
-         role: "sa-docker"
-       }
-     - {
-         role: "sa-cadvisor"
-       }
-
+    - role: sa-docker
+    - role: sa-cadvisor
 
   tasks:
+    - name: Display tasks section
+      ansible.builtin.debug:
+        msg: "Tasks section"
 
-    - debug: msg="Tasks section"
-
+    - name: Wait for cadvisor to serve metrics
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hostvars[inventory_hostname].cadvisor_port | default(9280) }}/metrics"
+        return_content: true
+      register: cadvisor_metrics
+      until:
+        - cadvisor_metrics.status == 200
+        - cadvisor_metrics.content is search('cadvisor_version_info')
+      retries: 10
+      delay: 5

@@ -1,0 +1,162 @@
+---
+# Ansible verifier playbook for the default (libvirt) scenario.
+# Acceptance per AGENTS.md for this lane:
+#  1. binary present + installed version matches the bumped pin (§2i)
+#  2. service running+enabled (systemd; openrc started+enabled on alpine)
+#  3. listener bound on the configured port (role default 9280 — legacy shape)
+#  4. GOLD: GET /metrics returns Prometheus text with cAdvisor metric families
+#     (lines starting with container_) and the cadvisor_version_info gauge
+#  5. config/flag assert: the unit args carry --port from role defaults
+#
+# NOTE: verify is a separate play — role defaults are NOT loaded here, so every
+# role variable is resolved from inventory host vars with a fallback default.
+- name: Verify sa-cadvisor
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    cadvisor_version: "{{ hostvars[inventory_hostname].cadvisor_version | default('0.62.0') }}"
+    cadvisor_port: "{{ hostvars[inventory_hostname].cadvisor_port | default(9280) }}"
+    cadvisor_install_dir: "{{ hostvars[inventory_hostname].cadvisor_install_dir | default('/opt/cadvisor') }}"
+  tasks:
+    - name: Verify | Assert cadvisor binary is present
+      ansible.builtin.stat:
+        path: "{{ cadvisor_install_dir }}/cadvisor"
+      register: cadvisor_binary
+
+    - name: Verify | Assert binary exists
+      ansible.builtin.assert:
+        that:
+          - cadvisor_binary.stat.exists
+          - cadvisor_binary.stat.executable
+          - cadvisor_binary.stat.islnk
+        fail_msg: "{{ cadvisor_install_dir }}/cadvisor not found or not an executable symlink"
+        success_msg: "cadvisor binary present at {{ cadvisor_binary.stat.path }} (version symlink)"
+
+    - name: Verify | Report installed cadvisor version
+      ansible.builtin.command: "{{ cadvisor_install_dir }}/cadvisor --version"
+      changed_when: false
+      register: cadvisor_version_out
+
+    - name: Verify | Assert installed version matches pinned {{ cadvisor_version }}
+      ansible.builtin.assert:
+        that:
+          - "cadvisor_version in cadvisor_version_out.stdout"
+        fail_msg: "installed cadvisor is not {{ cadvisor_version }}: {{ cadvisor_version_out.stdout_lines | first }}"
+        success_msg: "cadvisor --version reports {{ cadvisor_version }} (installed)"
+
+    - name: Verify | Assert service is active (systemd)
+      ansible.builtin.command: systemctl is-active cadvisor
+      changed_when: false
+      register: cadvisor_active
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert service is enabled (systemd)
+      ansible.builtin.command: systemctl is-enabled cadvisor
+      changed_when: false
+      register: cadvisor_enabled
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert cadvisor running and enabled (systemd)
+      ansible.builtin.assert:
+        that:
+          - cadvisor_active.stdout | trim == 'active'
+          - cadvisor_enabled.stdout | trim == 'enabled'
+        fail_msg: "cadvisor service is not running/enabled ({{ cadvisor_active.stdout | trim }}/{{ cadvisor_enabled.stdout | trim }})"
+        success_msg: "cadvisor systemd service is running and enabled"
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Collect openrc service state (alpine)
+      ansible.builtin.command: rc-service cadvisor status
+      changed_when: false
+      failed_when: false
+      register: cadvisor_openrc_status
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'openrc'
+
+    - name: Verify | Collect openrc enabled state (alpine)
+      ansible.builtin.command: rc-update show default
+      changed_when: false
+      register: cadvisor_openrc_enabled
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'openrc'
+
+    - name: Verify | Assert cadvisor started and enabled (openrc)
+      ansible.builtin.assert:
+        that:
+          - cadvisor_openrc_status.stdout | trim is search('started')
+          - cadvisor_openrc_enabled.stdout is search('cadvisor')
+        fail_msg: "cadvisor openrc service not started/enabled ({{ cadvisor_openrc_status.stdout | trim }})"
+        success_msg: "cadvisor openrc service is started and enabled"
+      when: ansible_service_mgr == 'openrc'
+
+    - name: Verify | Collect TCP listeners (ss)
+      ansible.builtin.command: ss -tln
+      changed_when: false
+      register: cadvisor_listeners_ss
+      when: ansible_os_family != 'Alpine'
+
+    - name: Verify | Collect TCP listeners (netstat, alpine busybox)
+      ansible.builtin.command: netstat -tln
+      changed_when: false
+      register: cadvisor_listeners_netstat
+      when: ansible_os_family == 'Alpine'
+
+    - name: Verify | Assert listener bound on {{ cadvisor_port }}
+      vars:
+        cadvisor_listener_dump: "{{ cadvisor_listeners_ss.stdout if ansible_os_family != 'Alpine' else cadvisor_listeners_netstat.stdout }}"
+      ansible.builtin.assert:
+        that:
+          - "':' ~ cadvisor_port in cadvisor_listener_dump"
+        fail_msg: "no listener bound on {{ cadvisor_port }}"
+        success_msg: "cadvisor listener bound on {{ cadvisor_port }}"
+
+    - name: Verify | GOLD | Fetch live metrics from the configured port
+      # retry while the service settles after start
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ cadvisor_port }}/metrics"
+        return_content: true
+        timeout: 15
+      register: cadvisor_metrics
+      until:
+        - cadvisor_metrics.status == 200
+        - cadvisor_metrics.content is search('cadvisor_version_info')
+        - (cadvisor_metrics.content.split('\n') | select('match', '^container_') | list | length) > 0
+      retries: 10
+      delay: 5
+
+    - name: Verify | GOLD | Evaluate served metric families
+      vars:
+        cadvisor_container_families: "{{ cadvisor_metrics.content.split('\n') | select('match', '^container_') | list }}"
+        cadvisor_version_gauge: "{{ cadvisor_metrics.content.split('\n') | select('match', '^cadvisor_version_info') | list | first }}"
+      ansible.builtin.assert:
+        that:
+          - cadvisor_metrics.status == 200
+          - cadvisor_container_families | length > 0
+          - "'cadvisor_version_info' in cadvisor_version_gauge"
+          - cadvisor_version_gauge is search("v" ~ cadvisor_version)
+        fail_msg: "GOLD metrics failed: container_ family count={{ cadvisor_container_families | length }}, gauge={{ cadvisor_version_gauge | default('absent') }}"
+        success_msg: "GOLD: GET /metrics on :{{ cadvisor_port }} serves Prometheus text — {{ cadvisor_container_families | length }} container_ sample lines; version gauge: {{ cadvisor_version_gauge }}"
+
+    - name: Verify | Read service unit args (systemd)
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/cadvisor.service
+      register: cadvisor_unit_file
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Read service unit args (openrc)
+      ansible.builtin.slurp:
+        src: /etc/init.d/cadvisor
+      register: cadvisor_openrc_file
+      when: ansible_service_mgr == 'openrc'
+
+    - name: Verify | Assert role default port observable in service unit args
+      vars:
+        cadvisor_unit_content: "{{ (cadvisor_unit_file.content if ansible_service_mgr == 'systemd' else cadvisor_openrc_file.content) | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'--port ' ~ cadvisor_port in cadvisor_unit_content"
+        fail_msg: "service unit args do not carry --port {{ cadvisor_port }}"
+        success_msg: "service unit args carry --port {{ cadvisor_port }} (role default, observable config assert)"
