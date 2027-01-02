@@ -1,7 +1,7 @@
 sa-cadvisor
 ===========
 
-[![Build Status](https://travis-ci.org/softasap/sa-cadvisor.svg?branch=master)](https://travis-ci.org/softasap/sa-cadvisor)
+[![Build Status](https://github.com/softasap/sa-cadvisor/workflows/CI/badge.svg?event=push)](https://github.com/softasap/sa-cadvisor/actions?query=workflow%3ACI)
 
 cAdvisor (Container Advisor) provides container users an understanding of the resource usage and performance characteristics of their running containers. 
 It is a running daemon that collects, aggregates, processes, and exports information about running containers. 
