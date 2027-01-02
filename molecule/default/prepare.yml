@@ -1,9 +1,44 @@
 ---
+# Prepare: platform bootstrap for the default (libvirt) scenario.
+#
+# NOTE: providing a scenario prepare.yml REPLACES molecule_plugins' vagrant
+# driver default prepare, which bootstraps python on boxes that ship without
+# it (generic/alpine319 has no python at all). The raw bootstrap below keeps
+# that duty — without it a fresh alpine VM fails facts gathering (rc 127,
+# /usr/bin/python3: not found).
 - name: Prepare
   hosts: all
   gather_facts: false
   tasks:
-    - name: Install python for Ansible
-      raw: test -e /usr/bin/python || (apt -y update && apt install -y python-minimal)
+    - name: Bootstrap python for Ansible
+      # raw (no python yet); the guard short-circuits on boxes that already
+      # have python3. Covers the matrix families: apk (alpine), dnf (rocky9),
+      # apt (debian/ubuntu).
+      ansible.builtin.raw: |
+        command -v python3 python || (
+        command -v apk >/dev/null && sudo apk add --no-progress --update python3 ||
+        (test -e /usr/bin/dnf && sudo dnf install -y python3) ||
+        (test -e /usr/bin/apt && (apt -y update && apt install -y python3-minimal)) ||
+        (test -e /usr/bin/yum && sudo yum -y -qq install python3) ||
+        echo "Warning: Python not bootstrapped due to unknown platform."
+        )
       become: true
       changed_when: false
+
+    - name: Gather facts (python is now present)
+      ansible.builtin.setup:
+
+    - name: Enable and start openrc cgroups service (alpine)
+      # generic/alpine319 ships WITHOUT the openrc cgroups service enabled or
+      # running — /sys/fs/cgroup is empty, so cAdvisor cannot find its cgroup
+      # hierarchy and crash-loops ("Failed to create a manager: mountpoint
+      # for cpu not found"). cAdvisor's core dependency is a mounted
+      # cgroupfs; enabling the standard openrc cgroups boot service is
+      # test-environment bootstrap (a real monitoring host has it), done here
+      # rather than in role code.
+      ansible.builtin.service:
+        name: cgroups
+        enabled: true
+        state: started
+      become: true
+      when: ansible_os_family == 'Alpine'

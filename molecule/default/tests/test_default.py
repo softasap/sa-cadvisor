@@ -12,3 +12,20 @@ def test_hosts_file(host):
     assert f.exists
     assert f.user == 'root'
     assert f.group == 'root'
+
+
+def test_cadvisor_binary(host):
+    f = host.file('/opt/cadvisor/cadvisor')
+
+    assert f.exists
+    assert f.is_symlink
+
+
+def test_service_running_and_enabled(host):
+    assert not host.ansible(
+            "service",
+            "name=cadvisor enabled=true state=started")['changed']
+
+
+def test_service_listens_on_ports(host):
+    assert host.socket("tcp://0.0.0.0:9280").is_listening

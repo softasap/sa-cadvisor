@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+
+name="cadvisor"
+description="Google cAdvisor - container resource usage and performance analysis daemon"
+command="{{ cadvisor_install_dir }}/cadvisor"
+command_args="--port {{ cadvisor_port }}"
+command_background="yes"
+pidfile="/run/cadvisor.pid"
+output_log="/var/log/cadvisor/server.log"
+error_log="/var/log/cadvisor/error.log"
+
+depend() {
+  need net
+}

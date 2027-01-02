@@ -1,8 +1,25 @@
 ---
 # defaults file for sa-cadvisor
 
-role_dir: "{{role_path}}"
-cadvisor_version: "0.27.4"
+role_dir: "{{ role_path }}"
+
+# Version policy (AGENTS.md 2i): the role downloads the upstream release
+# binary, so the pin tracks the upstream recommended release.
+# Bumped 0.27.4 (legacy, 2018-era) -> 0.62.0 (upstream latest, 2026-12-24).
+#
+# Checksum limitation: cAdvisor releases publish NO checksum files — the
+# release assets are the bare binaries only (no sha256sums.txt, no checksums
+# in the release notes), so get_url cannot checksum-verify the download.
+# Verified during migration: the GitHub API asset digest for v0.62.0
+# linux-amd64 is sha256:3c955ab8eb96acd1bb047feaa1c59481e140c027520b718e2a7c9610e308263f
+# (cross-checked against the downloaded artifact), but there is no upstream-
+# published sums file to wire into this role. Do NOT invent a checksum source.
+cadvisor_version: "0.62.0"
+
 cadvisor_port: 9280 # to expose WEBUI
 
 cadvisor_install_dir: "/opt/cadvisor"
+
+# Upstream asset names changed after 0.27: the release ships
+# cadvisor-v<version>-linux-amd64 instead of the bare `cadvisor` binary.
+cadvisor_dist_url: "https://github.com/google/cadvisor/releases/download/v{{ cadvisor_version }}/cadvisor-v{{ cadvisor_version }}-linux-amd64"

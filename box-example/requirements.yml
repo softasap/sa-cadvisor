@@ -1,0 +1,4 @@
+- src: softasap.sa-docker
+  name: sa-docker
+- src: softasap.sa-cadvisor
+  name: sa-cadvisor
